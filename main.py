@@ -1,7 +1,7 @@
 import sys
-
+import json
 from proposal import build_proposal
-from utils import detect_currency, save_proposal
+from utils import save_proposal
 
 
 def main():
@@ -14,12 +14,13 @@ def main():
     if not brief:
         print("Empty brief.")
         return
-    currency = detect_currency(location + " " + brief)
-    print(f"Detected currency: {currency}")
-    data = build_proposal(brief, location, client_name)
-    path = save_proposal(data, "day2-test.json")
-    print(f"Saved to {path}")
-    print(f"Price: {data.get('estimated_price_range')}")
+    try:
+        data = build_proposal(brief, location)
+    except Exception as e:
+        print("Error:", e)
+        return
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+    save_proposal(data, "outputs/latest.json")
 
 
 if __name__ == "__main__":
