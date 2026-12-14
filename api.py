@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-app = FastAPI(title="Kakra Labs Proposal Generator", version="0.3.0")
+app = FastAPI(title="Kakra Labs Proposal Generator", version="0.3.1")
 
 
 @app.exception_handler(ProposalError)
@@ -22,6 +22,11 @@ async def proposal_error_handler(request: Request, exc: ProposalError):
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"error": "internal_error", "message": "An unexpected error occurred."})
+
+
+@app.get("/")
+async def health_check():
+    return {"status": "ok", "service": "kakra-proposal-generator"}
 
 
 @app.post("/generate-proposal", response_model=ProposalResponse)
@@ -50,7 +55,8 @@ async def webhook_receive(request: Request):
     phone, brief = parse_incoming_message(payload)
     logger.info(f"Parsed phone={phone}, brief={brief}")
     if not phone or not brief:
-        return {"status": "ignored"}
+        logger.info("No message to process (status update or empty)")
+        return {"status": "acknowledged"}
     reply = handle_incoming_whatsapp(phone, brief)
     logger.info(f"Proposal reply: {reply}")
     sent = send_whatsapp_message(phone, reply)
