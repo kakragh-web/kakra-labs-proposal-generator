@@ -1,9 +1,14 @@
+import logging
+
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from models import ProposalRequest, ProposalResponse
 from proposal import build_proposal, ProposalError
 from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 app = FastAPI(title="Kakra Labs Proposal Generator", version="0.3.0")
@@ -41,9 +46,13 @@ async def webhook_verify(
 @app.post("/webhook")
 async def webhook_receive(request: Request):
     payload = await request.json()
+    logger.info(f"Webhook payload: {payload}")
     phone, brief = parse_incoming_message(payload)
+    logger.info(f"Parsed phone={phone}, brief={brief}")
     if not phone or not brief:
         return {"status": "ignored"}
     reply = handle_incoming_whatsapp(phone, brief)
-    send_whatsapp_message(phone, reply)
+    logger.info(f"Proposal reply: {reply}")
+    sent = send_whatsapp_message(phone, reply)
+    logger.info(f"WhatsApp send result: {sent}")
     return {"status": "replied"}
