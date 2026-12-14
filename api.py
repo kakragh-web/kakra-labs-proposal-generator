@@ -11,7 +11,15 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-app = FastAPI(title="Kakra Labs Proposal Generator", version="0.3.1")
+app = FastAPI(title="Kakra Labs Proposal Generator", version="0.3.2")
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    logger.info(f"INCOMING {request.method} {request.url.path}")
+    response = await call_next(request)
+    logger.info(f"RESPONSE {request.method} {request.url.path} -> {response.status_code}")
+    return response
 
 
 @app.exception_handler(ProposalError)
@@ -42,6 +50,7 @@ async def webhook_verify(
     hub_verify_token: str = Query(alias="hub.verify_token"),
     hub_challenge: str = Query(alias="hub.challenge"),
 ):
+    logger.info(f"WEBHOOK VERIFY: mode={hub_mode}, token={hub_verify_token}, challenge={hub_challenge}")
     status, body = verify_webhook(hub_mode, hub_verify_token, hub_challenge)
     if status == 200:
         return PlainTextResponse(body, status_code=200)
@@ -50,8 +59,13 @@ async def webhook_verify(
 
 @app.post("/webhook")
 async def webhook_receive(request: Request):
-    payload = await request.json()
-    logger.info(f"Webhook payload: {payload}")
+    logger.info("POST /webhook HIT - starting handler")
+    try:
+        payload = await request.json()
+        logger.info(f"Webhook payload: {payload}")
+    except Exception as e:
+        logger.error(f"Failed to parse JSON: {e}")
+        return {"status": "error", "message": "Invalid JSON"}
     phone, brief = parse_incoming_message(payload)
     logger.info(f"Parsed phone={phone}, brief={brief}")
     if not phone or not brief:
