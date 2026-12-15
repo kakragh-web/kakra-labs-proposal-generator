@@ -3,9 +3,13 @@ import logging
 import httpx
 from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
 from proposal import build_proposal, ProposalError
+from pdf import build_proposal_pdf
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# In-memory store: phone -> ProposalResponse
+LAST_PROPOSALS = {}
 
 
 def verify_webhook(mode: str, token: str, challenge: str) -> tuple[int, str]:
@@ -66,9 +70,82 @@ def send_whatsapp_message(to: str, text: str) -> bool:
         return False
 
 
+def send_whatsapp_document(to: str, pdf_bytes: bytes) -> bool:
+    """Upload PDF via Meta media API, then send as document message."""
+    logger.info(f"Uploading PDF media for to={to}, phone_id={WHATSAPP_PHONE_ID}")
+    upload_url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/media"
+    headers = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+    }
+    files = {
+        "file": ("proposal.pdf", pdf_bytes, "application/pdf"),
+    }
+    data = {
+        "messaging_product": "whatsapp",
+        "type": "document",
+    }
+    try:
+        upload_resp = httpx.post(upload_url, headers=headers, files=files, data=data, timeout=30)
+        logger.info(f"Media upload: status={upload_resp.status_code}, body={upload_resp.text}")
+        if upload_resp.status_code != 200:
+            return False
+        media_id = upload_resp.json().get("id")
+        if not media_id:
+            logger.error(f"No media id in upload response: {upload_resp.text}")
+            return False
+    except Exception as e:
+        logger.error(f"Media upload exception: {e}")
+        return False
+
+    send_url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/messages"
+    headers_json = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "document",
+        "document": {
+            "id": media_id,
+            "filename": "Kakra-Labs-Proposal.pdf",
+            "caption": "Here is your full proposal from Kakra Labs",
+        },
+    }
+    try:
+        resp = httpx.post(send_url, json=payload, headers=headers_json, timeout=10)
+        logger.info(f"Document send: status={resp.status_code}, body={resp.text}")
+        return resp.status_code == 200
+    except Exception as e:
+        logger.error(f"Document send exception: {e}")
+        return False
+
+
 def handle_incoming_whatsapp(phone: str, brief: str) -> str:
+    stripped = brief.strip().lower()
+    if stripped == "yes":
+        return _handle_yes(phone)
+    return _handle_new_brief(phone, brief)
+
+
+def _handle_yes(phone: str) -> str:
+    data = LAST_PROPOSALS.get(phone)
+    if not data:
+        return "Send me what you need first, then reply YES"
+    try:
+        pdf_bytes = build_proposal_pdf(data)
+        if send_whatsapp_document(phone, pdf_bytes):
+            return "PDF sent"
+        return "PDF failed to send, please try YES again"
+    except Exception as e:
+        logger.error(f"PDF generation/send failed: {e}")
+        return "PDF failed to send, please try YES again"
+
+
+def _handle_new_brief(phone: str, brief: str) -> str:
     try:
         data = build_proposal(brief=brief, location=brief)
+        LAST_PROPOSALS[phone] = data
         return format_proposal_for_whatsapp(data, brief)
     except ProposalError:
         return "Sorry, we couldn't generate a proposal for that. Please try again with more details, or email us at hello@kakralabs.com."

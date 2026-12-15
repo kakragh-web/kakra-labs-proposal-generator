@@ -73,6 +73,8 @@ async def webhook_receive(request: Request):
         return {"status": "acknowledged"}
     reply = handle_incoming_whatsapp(phone, brief)
     logger.info(f"Proposal reply: {reply}")
+    if reply == "PDF sent":
+        return {"status": "pdf_sent"}
     sent = send_whatsapp_message(phone, reply)
     logger.info(f"WhatsApp send result: {sent}")
     return {"status": "replied"}
