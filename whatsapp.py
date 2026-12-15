@@ -1,15 +1,46 @@
+import json
 import os
 import logging
 import httpx
 from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
 from proposal import build_proposal, ProposalError
+from models import ProposalResponse
 from pdf import build_proposal_pdf
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# In-memory store: phone -> ProposalResponse
+CACHE_FILE = "proposals_cache.json"
+
+# In-memory cache: phone -> ProposalResponse (file-backed for restart survival)
 LAST_PROPOSALS = {}
+
+
+def _load_proposals_cache() -> None:
+    if not os.path.exists(CACHE_FILE):
+        return
+    try:
+        with open(CACHE_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+        LAST_PROPOSALS.clear()
+        for phone, data in raw.items():
+            LAST_PROPOSALS[phone] = ProposalResponse(**data)
+        logger.info(f"Loaded {len(LAST_PROPOSALS)} proposals from cache file")
+    except Exception as e:
+        logger.warning(f"Could not load proposals cache, starting empty: {e}")
+        LAST_PROPOSALS.clear()
+
+
+def _save_proposals_cache() -> None:
+    try:
+        data = {phone: p.model_dump(mode="json") for phone, p in LAST_PROPOSALS.items()}
+        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as e:
+        logger.warning(f"Could not save proposals cache: {e}")
+
+
+_load_proposals_cache()
 
 
 def verify_webhook(mode: str, token: str, challenge: str) -> tuple[int, str]:
@@ -146,6 +177,7 @@ def _handle_new_brief(phone: str, brief: str) -> str:
     try:
         data = build_proposal(brief=brief, location=brief)
         LAST_PROPOSALS[phone] = data
+        _save_proposals_cache()
         return format_proposal_for_whatsapp(data, brief)
     except ProposalError:
         return "Sorry, we couldn't generate a proposal for that. Please try again with more details, or email us at hello@kakralabs.com."

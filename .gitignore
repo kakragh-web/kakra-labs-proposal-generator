@@ -7,3 +7,4 @@ outputs/
 .dev.vars
 .DS_Store
 cost_log.csv
+proposals_cache.json
