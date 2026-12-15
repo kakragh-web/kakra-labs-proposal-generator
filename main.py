@@ -1,6 +1,6 @@
 import sys
 import json
-from proposal import build_proposal, ProposalError
+from proposal import build_proposal, ProposalError, LAST_USAGE
 from utils import save_proposal
 
 
@@ -23,6 +23,8 @@ def main():
         print("Unexpected error:", e)
         return
     print(data.model_dump_json(indent=2, ensure_ascii=False))
+    total_tokens = LAST_USAGE["prompt_tokens"] + LAST_USAGE["response_tokens"]
+    print(f"Tokens (est): {total_tokens} | Cost: ${LAST_USAGE['cost_usd']:.4f} / R{LAST_USAGE['cost_zar']:.2f}")
     save_proposal(data.model_dump(mode='json'), "outputs/latest.json")
 
 

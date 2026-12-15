@@ -1,6 +1,19 @@
+import csv
+import os
 import time
 import json
-from config import LLM_PROVIDER, MAX_RETRIES, TEMPERATURE_PROPOSAL, TEMPERATURE_MESSAGE
+from datetime import datetime
+from config import (
+    LLM_PROVIDER,
+    MAX_RETRIES,
+    TEMPERATURE_PROPOSAL,
+    TEMPERATURE_MESSAGE,
+    USD_TO_ZAR,
+    GEMINI_INPUT_PRICE_PER_MILLION,
+    GEMINI_OUTPUT_PRICE_PER_MILLION,
+    OPENAI_INPUT_PRICE_PER_MILLION,
+    OPENAI_OUTPUT_PRICE_PER_MILLION,
+)
 from llm_client import call_gemini, call_openai
 from prompt import SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from utils import detect_currency, validate_json
@@ -9,6 +22,51 @@ from models import ProposalResponse
 
 class ProposalError(Exception):
     """Raised when proposal generation fails cleanly — API turns this into an HTTP error."""
+
+
+# --- Token counting (estimate: len(text)//4, no tokenizer) ---
+_TOKEN_USAGE = {"prompt": 0, "response": 0}
+LAST_USAGE = {"prompt_tokens": 0, "response_tokens": 0, "cost_usd": 0.0, "cost_zar": 0.0}
+
+
+def _estimate_tokens(text: str) -> int:
+    return len(text or "") // 4
+
+
+def _record_usage(system_prompt: str, user_prompt: str, completion: str) -> None:
+    _TOKEN_USAGE["prompt"] += _estimate_tokens((system_prompt or "") + (user_prompt or ""))
+    _TOKEN_USAGE["response"] += _estimate_tokens(completion or "")
+
+
+def _calculate_cost(prompt_tokens: int, response_tokens: int) -> tuple[float, float]:
+    if LLM_PROVIDER == "openai":
+        input_price = OPENAI_INPUT_PRICE_PER_MILLION
+        output_price = OPENAI_OUTPUT_PRICE_PER_MILLION
+    else:
+        input_price = GEMINI_INPUT_PRICE_PER_MILLION
+        output_price = GEMINI_OUTPUT_PRICE_PER_MILLION
+    cost_usd = prompt_tokens / 1_000_000 * input_price + response_tokens / 1_000_000 * output_price
+    return cost_usd, cost_usd * USD_TO_ZAR
+
+
+def _log_cost(brief: str, prompt_tokens: int, response_tokens: int, cost_usd: float, cost_zar: float) -> None:
+    path = "cost_log.csv"
+    try:
+        is_new = not os.path.exists(path)
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            if is_new:
+                writer.writerow(["date", "brief", "prompt_tokens", "response_tokens", "cost_usd", "cost_zar"])
+            writer.writerow([
+                datetime.now().isoformat(timespec="seconds"),
+                brief,
+                prompt_tokens,
+                response_tokens,
+                round(cost_usd, 6),
+                round(cost_zar, 4),
+            ])
+    except Exception as e:
+        print(f"Warning: could not write cost log: {e}")
 
 
 PRICING_GUIDE = {
@@ -38,10 +96,13 @@ def _llm(system_prompt: str, user_prompt: str, temperature: float) -> str:
     for attempt in range(MAX_RETRIES):
         try:
             if LLM_PROVIDER == "gemini":
-                return call_gemini(system_prompt, user_prompt, temperature=temperature)
-            if LLM_PROVIDER == "openai":
-                return call_openai(system_prompt, user_prompt, temperature=temperature)
-            raise ValueError(f"Unknown LLM_PROVIDER: {LLM_PROVIDER}")
+                result = call_gemini(system_prompt, user_prompt, temperature=temperature)
+            elif LLM_PROVIDER == "openai":
+                result = call_openai(system_prompt, user_prompt, temperature=temperature)
+            else:
+                raise ValueError(f"Unknown LLM_PROVIDER: {LLM_PROVIDER}")
+            _record_usage(system_prompt, user_prompt, result)
+            return result
         except Exception as e:
             last_error = e
             if attempt < MAX_RETRIES - 1:
@@ -73,6 +134,8 @@ def _friendly_message(structured: dict) -> str:
 
 
 def build_proposal(brief: str, location: str = "", client_name: str = "") -> ProposalResponse:
+    _TOKEN_USAGE["prompt"] = 0
+    _TOKEN_USAGE["response"] = 0
     currency = detect_currency(location + " " + brief)
     user_prompt = USER_PROMPT_TEMPLATE.format(
         brief=brief, client_name=client_name, location=location
@@ -106,5 +169,16 @@ def build_proposal(brief: str, location: str = "", client_name: str = "") -> Pro
 
     friendly = _friendly_message(data)
     data["proposal_message"] = friendly
+
+    prompt_tokens = _TOKEN_USAGE["prompt"]
+    response_tokens = _TOKEN_USAGE["response"]
+    cost_usd, cost_zar = _calculate_cost(prompt_tokens, response_tokens)
+    LAST_USAGE.update({
+        "prompt_tokens": prompt_tokens,
+        "response_tokens": response_tokens,
+        "cost_usd": cost_usd,
+        "cost_zar": cost_zar,
+    })
+    _log_cost(brief, prompt_tokens, response_tokens, cost_usd, cost_zar)
 
     return ProposalResponse(**data)

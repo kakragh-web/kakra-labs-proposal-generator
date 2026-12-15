@@ -6,3 +6,4 @@ __pycache__/
 outputs/
 .dev.vars
 .DS_Store
+cost_log.csv
