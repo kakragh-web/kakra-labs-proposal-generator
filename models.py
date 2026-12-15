@@ -29,8 +29,8 @@ class ProposalResponse(BaseModel):
     summary: str
     features_list: list[str]
     estimated_price_range: str
-    price_min: int = Field(gt=0)
-    price_max: int = Field(gt=0)
+    price_min: int = Field(ge=0)
+    price_max: int = Field(ge=0)
     timeline_weeks: str
     tech_stack: list[str]
     what_is_included: list[str]

@@ -69,6 +69,18 @@ def _log_cost(brief: str, prompt_tokens: int, response_tokens: int, cost_usd: fl
         print(f"Warning: could not write cost log: {e}")
 
 
+def _load_pricing_guide() -> str:
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pricing_guide.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+PRICING_GUIDE_TEXT = _load_pricing_guide()
+
+
 PRICING_GUIDE = {
     ("ZAR", "Landing Page"): (6000, 12000),
     ("ZAR", "Small Business Website"): (15000, 30000),
@@ -140,6 +152,13 @@ def build_proposal(brief: str, location: str = "", client_name: str = "") -> Pro
     user_prompt = USER_PROMPT_TEMPLATE.format(
         brief=brief, client_name=client_name, location=location
     )
+    rag_context = (
+        "PRICING GUIDE (use ONLY these prices, do NOT invent prices):\n"
+        f"{PRICING_GUIDE_TEXT}\n\n"
+        "If the brief asks for something NOT in the guide, set estimated_price_range to "
+        "'Custom quote - contact us' and price_min/max to 0, do NOT guess a price.\n\n"
+    )
+    user_prompt = rag_context + user_prompt
 
     raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
     try:
@@ -156,7 +175,12 @@ def build_proposal(brief: str, location: str = "", client_name: str = "") -> Pro
     price_min = data.get("price_min", 0)
     price_max = data.get("price_max", 0)
 
-    if not _price_in_range(currency, project_type, price_min, price_max):
+    is_custom_quote = (
+        data.get("estimated_price_range") == "Custom quote - contact us"
+        or (price_min == 0 and price_max == 0)
+    )
+
+    if not is_custom_quote and not _price_in_range(currency, project_type, price_min, price_max):
         raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
         try:
             data = validate_json(raw)
