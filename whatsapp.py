@@ -104,7 +104,7 @@ def send_whatsapp_message(to: str, text: str) -> bool:
 
 def send_whatsapp_document(to: str, pdf_bytes: bytes) -> bool:
     """Upload PDF via Meta media API, then send as document message."""
-    logger.info(f"Uploading PDF media for to={to}, phone_id={WHATSAPP_PHONE_ID}")
+    logger.info(f"Uploading PDF media for to={_mask_phone(to)}, phone_id={WHATSAPP_PHONE_ID}")
     upload_url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/media"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
@@ -118,15 +118,18 @@ def send_whatsapp_document(to: str, pdf_bytes: bytes) -> bool:
     }
     try:
         upload_resp = httpx.post(upload_url, headers=headers, files=files, data=data, timeout=30)
-        logger.info(f"Media upload: status={upload_resp.status_code}, body={upload_resp.text}")
-        if upload_resp.status_code != 200:
-            return False
-        media_id = upload_resp.json().get("id")
-        if not media_id:
-            logger.error(f"No media id in upload response: {upload_resp.text}")
+        media_id = None
+        if upload_resp.status_code == 200:
+            media_id = upload_resp.json().get("id")
+        logger.info(
+            f"[yes] media_upload status={upload_resp.status_code} "
+            f"media_id_present={bool(media_id)}"
+        )
+        if upload_resp.status_code != 200 or not media_id:
+            logger.error(f"[yes] media_upload FAILED body={upload_resp.text[:300]}")
             return False
     except Exception as e:
-        logger.error(f"Media upload exception: {e}")
+        logger.error(f"[yes] media_upload EXCEPTION type={type(e).__name__} message={e}")
         return False
 
     send_url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/messages"
@@ -146,10 +149,10 @@ def send_whatsapp_document(to: str, pdf_bytes: bytes) -> bool:
     }
     try:
         resp = httpx.post(send_url, json=payload, headers=headers_json, timeout=10)
-        logger.info(f"Document send: status={resp.status_code}, body={resp.text}")
+        logger.info(f"[yes] document_send status={resp.status_code}")
         return resp.status_code == 200
     except Exception as e:
-        logger.error(f"Document send exception: {e}")
+        logger.error(f"[yes] document_send EXCEPTION type={type(e).__name__} message={e}")
         return False
 
 
@@ -161,17 +164,24 @@ def handle_incoming_whatsapp(phone: str, brief: str) -> str:
 
 
 def _handle_yes(phone: str) -> str:
-    data = LAST_PROPOSALS.get(phone)
-    if not data:
+    cache_hit = phone in LAST_PROPOSALS
+    logger.info(f"[yes] received phone={_mask_phone(phone)} cache_hit={cache_hit}")
+    if not cache_hit:
         return "Send me what you need first, then reply YES"
     try:
-        pdf_bytes = build_proposal_pdf(data)
-        if send_whatsapp_document(phone, pdf_bytes):
-            return "PDF sent"
-        return "PDF failed to send, please try YES again"
+        pdf_bytes = build_proposal_pdf(LAST_PROPOSALS[phone])
+        logger.info(f"[yes] pdf_built bytes={len(pdf_bytes)}")
     except Exception as e:
-        logger.error(f"PDF generation/send failed: {e}")
+        logger.error(f"[yes] pdf_built EXCEPTION type={type(e).__name__} message={e}")
         return "PDF failed to send, please try YES again"
+    try:
+        sent = send_whatsapp_document(phone, pdf_bytes)
+    except Exception as e:
+        logger.error(f"[yes] document_send EXCEPTION type={type(e).__name__} message={e}")
+        return "PDF failed to send, please try YES again"
+    if sent:
+        return "PDF sent"
+    return "PDF failed to send, please try YES again"
 
 
 def _handle_new_brief(phone: str, brief: str) -> str:
