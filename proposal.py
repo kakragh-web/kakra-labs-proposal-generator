@@ -69,6 +69,41 @@ def _log_cost(brief: str, prompt_tokens: int, response_tokens: int, cost_usd: fl
         print(f"Warning: could not write cost log: {e}")
 
 
+def get_cost_summary() -> dict:
+    """Read cost_log.csv and return summary. Safe against missing/corrupt file."""
+    path = "cost_log.csv"
+    total_proposals = 0
+    total_cost_zar = 0.0
+    if not os.path.exists(path):
+        return {"total_proposals": 0, "total_cost_zar": 0.0, "avg_cost_zar": 0.0}
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+        if not lines:
+            return {"total_proposals": 0, "total_cost_zar": 0.0, "avg_cost_zar": 0.0}
+        # Parse header
+        import io
+        header = lines[0].strip().split(',')
+        for line in lines[1:]:
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(',')
+            if len(parts) != len(header):
+                continue
+            row = dict(zip(header, parts))
+            try:
+                cost_zar = float(row.get("cost_zar", "0"))
+                total_cost_zar += cost_zar
+                total_proposals += 1
+            except (ValueError, KeyError):
+                continue
+    except Exception:
+        return {"total_proposals": 0, "total_cost_zar": 0.0, "avg_cost_zar": 0.0}
+    avg_cost_zar = total_cost_zar / total_proposals if total_proposals else 0.0
+    return {"total_proposals": total_proposals, "total_cost_zar": round(total_cost_zar, 4), "avg_cost_zar": round(avg_cost_zar, 4)}
+
+
 def _load_pricing_guide() -> str:
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pricing_guide.md")
     try:
