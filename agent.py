@@ -1,8 +1,12 @@
 # Week 3 Day 1 — Follow-up question agent (deterministic guardrail, no LLM call)
 # Cheaper, faster, testable. Agent brains come Day 2-5.
 
+import json
+import logging
 import os
 from datetime import date, datetime
+
+logger = logging.getLogger(__name__)
 
 LOCATION_KEYWORDS = [
     "johannesburg", "soweto", "sandton", "cape town", "durban",
@@ -173,6 +177,92 @@ def check_brief(brief: str) -> dict:
     }
 
 
+CONVERSATIONS_FILE = "conversations.json"
+
+# In-memory conversation state: phone -> {brief_parts: [], missing: [], updated_at}
+CONVERSATIONS = {}
+
+
+def _load_conversations() -> None:
+    """Load conversations.json. Corrupt/missing -> start empty, never crash."""
+    if not os.path.exists(CONVERSATIONS_FILE):
+        return
+    try:
+        with open(CONVERSATIONS_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception as e:
+        logger.warning(f"Could not load conversations, starting empty: {e}")
+        CONVERSATIONS.clear()
+        return
+
+    if not isinstance(raw, dict):
+        logger.warning("conversations.json not an object, starting empty")
+        CONVERSATIONS.clear()
+        return
+
+    CONVERSATIONS.clear()
+    for phone, data in raw.items():
+        if not isinstance(data, dict):
+            continue
+        parts = data.get("brief_parts", [])
+        if not isinstance(parts, list):
+            parts = []
+        CONVERSATIONS[phone] = {
+            "brief_parts": [str(p) for p in parts],
+            "missing": data.get("missing", []) or [],
+            "updated_at": data.get("updated_at"),
+        }
+
+
+def _save_conversations() -> None:
+    try:
+        with open(CONVERSATIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(CONVERSATIONS, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Could not save conversations: {e}")
+
+
+def get_conversation(phone: str) -> dict:
+    """Return conversation state for a phone, creating empty state if needed."""
+    if phone not in CONVERSATIONS:
+        CONVERSATIONS[phone] = {"brief_parts": [], "missing": [], "updated_at": None}
+        _save_conversations()
+    return CONVERSATIONS[phone]
+
+
+def add_message(phone: str, text: str) -> dict:
+    """Merge text into the phone's brief_parts, re-run check_brief on the joined brief.
+
+    Returns {brief_parts, joined, complete, missing, follow_up_question}.
+    """
+    conv = get_conversation(phone)
+    stripped = (text or "").strip()
+    if stripped:
+        conv["brief_parts"].append(stripped)
+    joined = " ".join(conv["brief_parts"])
+    check = check_brief(joined) if joined.strip() else {
+        "complete": False,
+        "missing": ["location", "service"],
+        "follow_up_question": QUESTION_MISSING_LOCATION,
+    }
+    conv["missing"] = check.get("missing", [])
+    conv["updated_at"] = date.today().isoformat()
+    _save_conversations()
+    return {
+        "brief_parts": list(conv["brief_parts"]),
+        "joined": joined,
+        "complete": check.get("complete", False),
+        "missing": conv["missing"],
+        "follow_up_question": check.get("follow_up_question"),
+    }
+
+
+def clear_conversation(phone: str) -> None:
+    """Remove a phone's conversation state (called after a proposal is generated)."""
+    CONVERSATIONS.pop(phone, None)
+    _save_conversations()
+
+
 def check_availability(date_str: str) -> dict:
     """
     Fake calendar tool (deterministic).
@@ -204,6 +294,9 @@ TOOLS = {
     "get_pricing": get_pricing,
     "check_availability": check_availability,
     "check_brief": check_brief,
+    "add_message": add_message,
+    "get_conversation": get_conversation,
+    "clear_conversation": clear_conversation,
 }
 
 
@@ -215,3 +308,7 @@ def call_tool(name: str, **kwargs) -> dict:
         return TOOLS[name](**kwargs)
     except Exception as e:
         return {"error": str(e)}
+
+
+# Load persisted conversations on import (corrupt/missing -> empty, never crash)
+_load_conversations()

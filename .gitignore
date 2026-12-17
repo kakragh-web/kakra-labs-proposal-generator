@@ -8,3 +8,4 @@ outputs/
 .DS_Store
 cost_log.csv
 proposals_cache.json
+conversations.json

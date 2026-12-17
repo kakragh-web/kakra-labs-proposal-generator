@@ -6,7 +6,7 @@ from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
 from proposal import build_proposal, ProposalError
 from models import ProposalResponse
 from pdf import build_proposal_pdf
-from agent import check_brief
+from agent import add_message, check_brief, clear_conversation
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -175,16 +175,18 @@ def _handle_yes(phone: str) -> str:
 
 
 def _handle_new_brief(phone: str, brief: str) -> str:
-    # Follow-up guardrail: check brief completeness before calling LLM
-    check = check_brief(brief)
-    if not check["complete"]:
-        send_whatsapp_message(phone, check["follow_up_question"])
-        return check["follow_up_question"]
+    # Multi-turn memory: merge this message into the phone's conversation state,
+    # then check the JOINED brief. Keeps prior context across turns.
+    conv = add_message(phone, brief)
+    if not conv["complete"]:
+        send_whatsapp_message(phone, conv["follow_up_question"])
+        return conv["follow_up_question"]
     try:
-        data = build_proposal(brief=brief, location=brief)
+        data = build_proposal(brief=conv["joined"], location=conv["joined"])
         LAST_PROPOSALS[phone] = data
         _save_proposals_cache()
-        return format_proposal_for_whatsapp(data, brief)
+        clear_conversation(phone)
+        return format_proposal_for_whatsapp(data, conv["joined"])
     except ProposalError:
         return "Sorry, we couldn't generate a proposal for that. Please try again with more details, or email us at hello@kakralabs.com."
     except Exception:
