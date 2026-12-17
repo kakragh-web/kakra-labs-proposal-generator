@@ -6,7 +6,7 @@ from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
 from proposal import build_proposal, ProposalError
 from models import ProposalResponse
 from pdf import build_proposal_pdf
-from agent import add_message, check_brief, clear_conversation
+from agent import _mask_phone, clear_conversation, run_agent
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -175,19 +175,29 @@ def _handle_yes(phone: str) -> str:
 
 
 def _handle_new_brief(phone: str, brief: str) -> str:
-    # Multi-turn memory: merge this message into the phone's conversation state,
-    # then check the JOINED brief. Keeps prior context across turns.
-    conv = add_message(phone, brief)
-    if not conv["complete"]:
-        send_whatsapp_message(phone, conv["follow_up_question"])
-        return conv["follow_up_question"]
+    # Wire the deterministic agent loop (run_agent). Handled actions:
+    #   ask_follow_up   -> send question, no LLM
+    #   generate_proposal -> existing proposal flow from joined brief, clear state on success
+    #   handoff_human   -> notify human, no LLM, no invented price
+    result = run_agent(phone, brief)
+
+    if result["action"] == "ask_follow_up":
+        send_whatsapp_message(phone, result["question"])
+        return result["question"]
+
+    if result["action"] == "handoff_human":
+        logger.warning(f"Handoff to human: reason={result.get('reason')} phone={_mask_phone(phone)}")
+        send_whatsapp_message(phone, "Let me get Kakra to look at this personally — he'll reply here shortly.")
+        return "Let me get Kakra to look at this personally — he'll reply here shortly."
+
+    # generate_proposal
     try:
-        data = build_proposal(brief=conv["joined"], location=conv["joined"])
+        data = build_proposal(brief=result["brief"], location=result["brief"])
         LAST_PROPOSALS[phone] = data
         _save_proposals_cache()
         clear_conversation(phone)
-        return format_proposal_for_whatsapp(data, conv["joined"])
+        return format_proposal_for_whatsapp(data, result["brief"])
     except ProposalError:
-        return "Sorry, we couldn't generate a proposal for that. Please try again with more details, or email us at hello@kakralabs.com."
+        return "Sorry, we couldn't generate a proposal for that. Please try again with more details, or email us at info@kakralabs.com."
     except Exception:
         return "Sorry, something went wrong. Please try again later."
