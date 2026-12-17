@@ -6,6 +6,7 @@ from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
 from proposal import build_proposal, ProposalError
 from models import ProposalResponse
 from pdf import build_proposal_pdf
+from agent import check_brief
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -174,6 +175,11 @@ def _handle_yes(phone: str) -> str:
 
 
 def _handle_new_brief(phone: str, brief: str) -> str:
+    # Follow-up guardrail: check brief completeness before calling LLM
+    check = check_brief(brief)
+    if not check["complete"]:
+        send_whatsapp_message(phone, check["follow_up_question"])
+        return check["follow_up_question"]
     try:
         data = build_proposal(brief=brief, location=brief)
         LAST_PROPOSALS[phone] = data

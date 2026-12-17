@@ -1,6 +1,8 @@
 # Week 3 Day 1 — Follow-up question agent (deterministic guardrail, no LLM call)
 # Cheaper, faster, testable. Agent brains come Day 2-5.
 
+import os
+
 LOCATION_KEYWORDS = [
     "johannesburg", "soweto", "sandton", "cape town", "durban",
     "pretoria", "cape town", "london", "accra", "kumasi", "ghana",
@@ -25,6 +27,98 @@ QUESTION_MISSING_LOCATION = (
 QUESTION_MISSING_SERVICE = (
     "Got it — what do you need most: a website, online booking, or a chatbot?"
 )
+
+
+def _load_pricing_guide_text() -> str:
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pricing_guide.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+PRICING_GUIDE_TEXT = _load_pricing_guide_text()
+
+
+def _location_to_currency(location: str) -> str | None:
+    t = (location or "").lower()
+    zar_kws = ["johannesburg", "soweto", "sandton", "cape town", "durban", "pretoria", "south africa"]
+    ghs_kws = ["accra", "kumasi", "ghana"]
+    usd_kws = ["london", "international", "new york", "usa", "united kingdom", "uk"]
+    if any(k in t for k in ghs_kws):
+        return "GHS"
+    if any(k in t for k in zar_kws):
+        return "ZAR"
+    if any(k in t for k in usd_kws):
+        return "USD"
+    return None
+
+
+def _parse_pricing_tables(text: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not cells or all(c == "" or set(c) == set("-") for c in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+_PRICING_TABLES = _parse_pricing_tables(PRICING_GUIDE_TEXT)
+
+
+def _currency_col_index(currency: str) -> int:
+    return {"ZAR": 1, "GHS": 2, "USD": 3}[currency]
+
+
+def _service_matches(service: str, service_name: str) -> bool:
+    service_words = [w for w in service.lower().split() if len(w) > 2]
+    service_name_l = service_name.lower()
+    return any(w in service_name_l for w in service_words)
+
+
+def get_pricing(location: str, service: str) -> dict:
+    """
+    Look up pricing from pricing_guide.md.
+    Returns: {location, service, currency, price_range, found: bool}
+    Never invents a price — found=False if location or service not recognized.
+    """
+    currency = _location_to_currency(location)
+    if currency is None:
+        return {
+            "location": location,
+            "service": service,
+            "currency": None,
+            "price_range": None,
+            "found": False,
+        }
+
+    col = _currency_col_index(currency)
+    for cells in _PRICING_TABLES:
+        if len(cells) < 4:
+            continue
+        service_name = cells[0]
+        if _service_matches(service, service_name):
+            price_range = cells[col].replace("**", "").strip()
+            return {
+                "location": location,
+                "service": service,
+                "currency": currency,
+                "price_range": price_range,
+                "found": True,
+            }
+
+    return {
+        "location": location,
+        "service": service,
+        "currency": currency,
+        "price_range": None,
+        "found": False,
+    }
 
 
 def _has_location(text: str) -> bool:
