@@ -312,3 +312,115 @@ def call_tool(name: str, **kwargs) -> dict:
 
 # Load persisted conversations on import (corrupt/missing -> empty, never crash)
 _load_conversations()
+
+
+def _mask_phone(phone: str) -> str:
+    """Mask a phone number for logs: keep only the last 4 digits."""
+    if not phone:
+        return "****"
+    if len(phone) <= 4:
+        return "*" * len(phone)
+    return "*" * (len(phone) - 4) + phone[-4:]
+
+
+# Ordered most-specific-first so "booking"/"chatbot" beat generic "web"/"site".
+_SERVICE_PRIORITY = [
+    "booking", "chatbot", "e-commerce", "ecommerce", "web app",
+    "landing page", "saas", "store", "shop", "chat", "website", "web", "site",
+]
+
+
+def _extract_location(text: str) -> str | None:
+    t = (text or "").lower()
+    for kw in LOCATION_KEYWORDS:
+        if kw in t:
+            return kw
+    return None
+
+
+def _extract_service(text: str) -> str | None:
+    t = (text or "").lower()
+    for kw in _SERVICE_PRIORITY:
+        if kw in t:
+            return kw
+    return None
+
+
+def run_agent(phone: str, message: str, max_steps: int = 3) -> dict:
+    """
+    Deterministic agent loop (no LLM). Guardrailed, never invents prices.
+
+    Flow:
+      1. add_message/check_brief — if incomplete -> ask_follow_up
+      2. get_pricing on extracted location/service — if not found -> handoff_human (pricing_not_found)
+      3. if found -> generate_proposal (brief=joined, pricing)
+
+    Guardrails:
+      - Hard cap max_steps tool calls; exceeding -> handoff_human (max_steps)
+      - Unknown tool / tool exception -> handoff_human (tool_error), no crash
+      - Logs each step: [agent] step N tool=X result=Y, phone masked to last 4
+    """
+    steps_used = 0
+    masked = _mask_phone(phone)
+
+    def log_step(n: int, tool: str, result: str) -> None:
+        print(f"[agent] step {n} tool={tool} result={result} phone=****{masked[-4:]}")
+
+    if max_steps <= 0:
+        log_step(0, "run_agent", "max_steps<=0 handoff_human")
+        return {"action": "handoff_human", "reason": "max_steps", "steps_used": 0}
+
+    # Step 1: record message + check brief completeness
+    steps_used += 1
+    try:
+        conv = add_message(phone, message)
+    except Exception as e:
+        log_step(steps_used, "add_message", f"error={type(e).__name__}")
+        return {"action": "handoff_human", "reason": "tool_error", "steps_used": steps_used}
+
+    log_step(steps_used, "check_brief", f"complete={conv['complete']}")
+    if not conv["complete"]:
+        return {
+            "action": "ask_follow_up",
+            "question": conv["follow_up_question"],
+            "steps_used": steps_used,
+        }
+
+    # Step 2: pricing lookup (hard cap check before the tool call)
+    if steps_used >= max_steps:
+        log_step(steps_used, "get_pricing", "skipped max_steps")
+        return {"action": "handoff_human", "reason": "max_steps", "steps_used": steps_used}
+
+    location = _extract_location(conv["joined"]) or ""
+    service = _extract_service(conv["joined"]) or ""
+    steps_used += 1
+    try:
+        pricing = call_tool("get_pricing", location=location, service=service)
+    except Exception as e:
+        log_step(steps_used, "get_pricing", f"error={type(e).__name__}")
+        return {"action": "handoff_human", "reason": "tool_error", "steps_used": steps_used}
+
+    # call_tool also returns {"error": ...} on unknown tool / internal exception
+    if isinstance(pricing, dict) and "error" in pricing and "found" not in pricing:
+        log_step(steps_used, "get_pricing", f"error={pricing['error']}")
+        return {"action": "handoff_human", "reason": "tool_error", "steps_used": steps_used}
+
+    log_step(steps_used, "get_pricing", f"found={pricing.get('found')}")
+
+    if not pricing.get("found"):
+        return {
+            "action": "handoff_human",
+            "reason": "pricing_not_found",
+            "steps_used": steps_used,
+            "pricing": pricing,
+        }
+
+    if steps_used >= max_steps:
+        return {"action": "handoff_human", "reason": "max_steps", "steps_used": steps_used}
+
+    return {
+        "action": "generate_proposal",
+        "brief": conv["joined"],
+        "pricing": pricing,
+        "steps_used": steps_used,
+    }
