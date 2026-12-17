@@ -2,6 +2,7 @@
 # Cheaper, faster, testable. Agent brains come Day 2-5.
 
 import os
+from datetime import date, datetime
 
 LOCATION_KEYWORDS = [
     "johannesburg", "soweto", "sandton", "cape town", "durban",
@@ -170,3 +171,47 @@ def check_brief(brief: str) -> dict:
         "missing": ["location"],
         "follow_up_question": QUESTION_MISSING_LOCATION,
     }
+
+
+def check_availability(date_str: str) -> dict:
+    """
+    Fake calendar tool (deterministic).
+    Weekdays Mon-Fri: available with slots ["09:00","11:00","14:00"]
+    Saturday: available with slots ["10:00"]
+    Sunday: unavailable, no slots
+    Invalid/past date: unavailable, no slots, error set.
+    Returns: {date, available, slots, error: None | str}
+    """
+    try:
+        parsed = datetime.strptime(date_str, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return {"date": date_str, "available": False, "slots": [], "error": "invalid_date"}
+
+    today = date.today()
+    if parsed < today:
+        return {"date": date_str, "available": False, "slots": [], "error": "past_date"}
+
+    weekday = parsed.weekday()  # 0=Mon, 6=Sun
+    if weekday >= 5:  # 5=Sat, 6=Sun
+        if weekday == 6:
+            return {"date": date_str, "available": False, "slots": [], "error": None}
+        return {"date": date_str, "available": True, "slots": ["10:00"], "error": None}
+
+    return {"date": date_str, "available": True, "slots": ["09:00", "11:00", "14:00"], "error": None}
+
+
+TOOLS = {
+    "get_pricing": get_pricing,
+    "check_availability": check_availability,
+    "check_brief": check_brief,
+}
+
+
+def call_tool(name: str, **kwargs) -> dict:
+    """Dispatch to a registered tool by name. Unknown tool -> {error: 'unknown_tool'}, no crash."""
+    if name not in TOOLS:
+        return {"error": "unknown_tool"}
+    try:
+        return TOOLS[name](**kwargs)
+    except Exception as e:
+        return {"error": str(e)}
