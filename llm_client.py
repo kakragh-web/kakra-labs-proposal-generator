@@ -1,4 +1,5 @@
 import logging
+import os
 
 from config import (
     GEMINI_API_KEY,
@@ -9,6 +10,28 @@ from config import (
 )
 
 logger = logging.getLogger(__name__)
+
+LLM_MOCK = os.getenv("LLM_MOCK", "0") == "1"
+
+# Canned proposal used when LLM_MOCK=1 (no API calls, no credits).
+_MOCK_RESPONSE = """{
+  "client_type": "Restaurant",
+  "detected_location": "South Africa",
+  "currency": "ZAR",
+  "project_type": "Small Business Website",
+  "summary": "A mobile-responsive restaurant website with menu, table booking, WhatsApp ordering and a photo gallery for a Johannesburg restaurant.",
+  "features_list": ["Digital menu", "Table booking form", "WhatsApp ordering", "Photo gallery", "Mobile-responsive design"],
+  "estimated_price_range": "R15,000 - R30,000",
+  "price_min": 15000,
+  "price_max": 30000,
+  "timeline_weeks": "2 weeks",
+  "tech_stack": ["Next.js", "Tailwind CSS", "WhatsApp API"],
+  "what_is_included": ["Custom responsive design", "Website development", "Menu and booking setup", "WhatsApp integration", "Basic SEO"],
+  "what_is_not_included": ["Logo design", "Content writing", "Paid marketing"],
+  "next_questions": ["Do you want booking confirmations by SMS or WhatsApp?", "Do you have photos ready for upload?"],
+  "proposal_message": "Mock proposal for a 5-page restaurant website with booking, R15,000, 2 weeks."
+}"""
+
 
 # Status codes that are prompt problems: retrying with Gemini would fail too,
 # so re-raise immediately instead of burning a fallback call.
@@ -71,9 +94,14 @@ def call_gemini(system_prompt: str, user_prompt: str, temperature: float = TEMPE
 def call_llm(system_prompt: str, user_prompt: str, temperature: float = TEMPERATURE) -> str:
     """Explicit fallback LLM client.
 
-    Primary: OpenAI. Falls back to Gemini only on 429/5xx/timeout.
+    Primary: OpenAI. Falls back to Gemini on any exception except 400.
+    LLM_MOCK=1 returns a canned proposal without calling any provider.
     Raises only when both providers fail; both errors are logged.
     """
+    if LLM_MOCK:
+        logger.info("LLM success provider=mock (LLM_MOCK=1, no API call)")
+        return _MOCK_RESPONSE
+
     openai_error = None
     try:
         return call_openai(system_prompt, user_prompt, temperature=temperature)

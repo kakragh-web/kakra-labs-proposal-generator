@@ -9,3 +9,4 @@ outputs/
 cost_log.csv
 proposals_cache.json
 conversations.json
+lead_state.db

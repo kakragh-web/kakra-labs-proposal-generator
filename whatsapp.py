@@ -7,6 +7,7 @@ from proposal import build_proposal, ProposalError
 from models import ProposalResponse
 from pdf import build_proposal_pdf
 from agent import _mask_phone, clear_conversation, run_agent
+from lead_state import get_lead, set_stage, upsert_lead
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -163,13 +164,23 @@ def handle_incoming_whatsapp(phone: str, brief: str) -> str:
     return _handle_new_brief(phone, brief)
 
 
+def log_state(phone: str, stage: str, prior: str = "none") -> None:
+    logger.info(f"State phone={_mask_phone(phone)} stage={stage} (was {prior})")
+
+
 def _handle_yes(phone: str) -> str:
-    cache_hit = phone in LAST_PROPOSALS
-    logger.info(f"[yes] received phone={_mask_phone(phone)} cache_hit={cache_hit}")
-    if not cache_hit:
+    lead = get_lead(phone)
+    prior_stage = lead["stage"] if lead else "none"
+    log_state(phone, prior_stage)
+    if not lead or lead["stage"] != "proposal_sent":
         return "Send me what you need first, then reply YES"
     try:
-        pdf_bytes = build_proposal_pdf(LAST_PROPOSALS[phone])
+        proposal = ProposalResponse(**json.loads(lead["proposal_text"]))
+    except Exception as e:
+        logger.error(f"[yes] proposal parse EXCEPTION type={type(e).__name__} message={e}")
+        return "PDF failed to send, please try YES again"
+    try:
+        pdf_bytes = build_proposal_pdf(proposal)
         logger.info(f"[yes] pdf_built bytes={len(pdf_bytes)}")
     except Exception as e:
         logger.error(f"[yes] pdf_built EXCEPTION type={type(e).__name__} message={e}")
@@ -180,14 +191,25 @@ def _handle_yes(phone: str) -> str:
         logger.error(f"[yes] document_send EXCEPTION type={type(e).__name__} message={e}")
         return "PDF failed to send, please try YES again"
     if sent:
+        set_stage(phone, "pdf_sent")
         return "PDF sent"
     return "PDF failed to send, please try YES again"
 
 
 def _handle_new_brief(phone: str, brief: str) -> str:
+    # Ensure a lead row exists for this phone (stage=new on first contact).
+    existing = get_lead(phone)
+    prior_stage = existing["stage"] if existing else "none"
+    if not existing:
+        upsert_lead(phone, brief=brief, stage="new", quote_amount=None)
+        log_state(phone, "new")
+    else:
+        upsert_lead(phone, brief=brief)
+        log_state(phone, prior_stage)
+
     # Wire the deterministic agent loop (run_agent). Handled actions:
     #   ask_follow_up   -> send question, no LLM
-    #   generate_proposal -> existing proposal flow from joined brief, clear state on success
+    #   generate_proposal -> existing proposal flow from joined brief, advance stage to proposal_sent
     #   handoff_human   -> notify human, no LLM, no invented price
     result = run_agent(phone, brief)
 
@@ -200,11 +222,20 @@ def _handle_new_brief(phone: str, brief: str) -> str:
         send_whatsapp_message(phone, "Let me get Kakra to look at this personally — he'll reply here shortly.")
         return "Let me get Kakra to look at this personally — he'll reply here shortly."
 
-    # generate_proposal
+    # generate_proposal (check_brief already passed in run_agent)
     try:
+        set_stage(phone, "brief_complete")
         data = build_proposal(brief=result["brief"], location=result["brief"])
         LAST_PROPOSALS[phone] = data
         _save_proposals_cache()
+        upsert_lead(
+            phone,
+            brief=result["brief"],
+            proposal_text=data.model_dump_json(),
+            stage="proposal_sent",
+            quote_amount=data.estimated_price_range,
+        )
+        log_state(phone, "proposal_sent", prior_stage)
         clear_conversation(phone)
         return format_proposal_for_whatsapp(data, result["brief"])
     except ProposalError:
