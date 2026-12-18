@@ -1,11 +1,9 @@
 import csv
 import os
-import time
 import json
 from datetime import datetime
 from config import (
     LLM_PROVIDER,
-    MAX_RETRIES,
     TEMPERATURE_PROPOSAL,
     TEMPERATURE_MESSAGE,
     USD_TO_ZAR,
@@ -14,7 +12,7 @@ from config import (
     OPENAI_INPUT_PRICE_PER_MILLION,
     OPENAI_OUTPUT_PRICE_PER_MILLION,
 )
-from llm_client import call_gemini, call_openai
+from llm_client import call_llm
 from prompt import SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from utils import detect_currency, validate_json
 from models import ProposalResponse
@@ -139,46 +137,9 @@ PRICING_GUIDE = {
 
 
 def _llm(system_prompt: str, user_prompt: str, temperature: float) -> str:
-    if LLM_PROVIDER == "auto":
-        return _llm_auto(system_prompt, user_prompt, temperature)
-    last_error = None
-    for attempt in range(MAX_RETRIES):
-        try:
-            if LLM_PROVIDER == "gemini":
-                result = call_gemini(system_prompt, user_prompt, temperature=temperature)
-            elif LLM_PROVIDER == "openai":
-                result = call_openai(system_prompt, user_prompt, temperature=temperature)
-            else:
-                raise ValueError(f"Unknown LLM_PROVIDER: {LLM_PROVIDER}")
-            _record_usage(system_prompt, user_prompt, result)
-            return result
-        except Exception as e:
-            last_error = e
-            if attempt < MAX_RETRIES - 1:
-                time.sleep(1 * (attempt + 1))
-    raise ProposalError(f"LLM call failed after {MAX_RETRIES} retries: {last_error}")
-
-
-def _llm_auto(system_prompt: str, user_prompt: str, temperature: float) -> str:
-    """Gemini first with 3x backoff on 429/500, then OpenAI fallback."""
-    gemini_error = None
-    for attempt in range(MAX_RETRIES):
-        try:
-            result = call_gemini(system_prompt, user_prompt, temperature=temperature)
-            _record_usage(system_prompt, user_prompt, result)
-            return result
-        except Exception as e:
-            gemini_error = e
-            if "429" not in str(e) and "500" not in str(e):
-                raise ProposalError(f"Gemini failed: {e}")
-            if attempt < MAX_RETRIES - 1:
-                time.sleep(1 * (attempt + 1))
-    try:
-        result = call_openai(system_prompt, user_prompt, temperature=temperature)
-        _record_usage(system_prompt, user_prompt, result)
-        return result
-    except Exception as e:
-        raise ProposalError(f"Both Gemini and OpenAI failed. Gemini: {gemini_error}; OpenAI: {e}")
+    result = call_llm(system_prompt, user_prompt, temperature=temperature)
+    _record_usage(system_prompt, user_prompt, result)
+    return result
 
 
 def _price_in_range(currency: str, project_type: str, price_min: int, price_max: int) -> bool:
