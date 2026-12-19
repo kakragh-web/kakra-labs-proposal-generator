@@ -102,41 +102,26 @@ def mock_proposal(brief: str, location: str = "", client_name: str = "", currenc
     if mentions_booking:
         included.append("Online booking / menu setup")
 
-    line_items = [
-        {
-            "name": "Website development",
-            "description": "Custom pages and responsive build",
-            "price_min": budget,
-            "price_max": budget,
-        },
-        {
-            "name": "Mobile responsive design",
-            "description": "Mobile-optimized layout and testing",
-            "price_min": budget,
-            "price_max": budget,
-        },
-        {
-            "name": "WhatsApp integration",
-            "description": "Click-to-chat and WhatsApp ordering where requested",
-            "price_min": budget,
-            "price_max": budget,
-        },
-        {
-            "name": "Basic SEO",
-            "description": "On-page SEO and metadata",
-            "price_min": budget,
-            "price_max": budget,
-        },
+    base_items = [
+        ("Website development", "Custom pages and responsive build"),
+        ("Mobile responsive design", "Mobile-optimized layout and testing"),
+        ("WhatsApp integration", "Click-to-chat and WhatsApp ordering where requested"),
+        ("Basic SEO", "On-page SEO and metadata"),
     ]
     if mentions_booking:
-        line_items.append(
-            {
-                "name": "Online booking / menu",
-                "description": "Booking form and menu setup",
-                "price_min": budget,
-                "price_max": budget,
-            }
-        )
+        base_items.append(("Online booking / menu", "Booking form and menu setup"))
+    n = len(base_items)
+    base_amt = budget // n
+    remainder = budget % n
+    line_items = []
+    for i, (name, desc) in enumerate(base_items):
+        amt = base_amt + (remainder if i == n - 1 else 0)
+        line_items.append({
+            "name": name,
+            "description": desc,
+            "price_min": amt,
+            "price_max": amt,
+        })
 
     price_range = _fmt_price(budget, currency)
     proposal_message = (

@@ -11,6 +11,9 @@ def detect_currency(location_hint: str) -> str:
         return "GHS"
     if "south africa" in h or "johannesburg" in h or "soweto" in h or "sandton" in h or "cape town" in h or "durban" in h:
         return "ZAR"
+    # R is the ZAR currency symbol; an R amount means South African rand.
+    if "zar" in h or re.search(r"\br\s?\d", h):
+        return "ZAR"
     return "USD"
 
 
