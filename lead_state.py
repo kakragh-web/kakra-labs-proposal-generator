@@ -13,8 +13,12 @@ PROPOSAL_SENT = "proposal_sent"
 
 
 def _connect() -> sqlite3.Connection:
+    parent = os.path.dirname(os.path.abspath(DB_PATH))
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 

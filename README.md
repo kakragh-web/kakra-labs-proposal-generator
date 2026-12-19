@@ -38,6 +38,8 @@ WHATSAPP_ACCESS_TOKEN=your_meta_access_token
 WHATSAPP_PHONE_ID=your_phone_number_id
 ```
 
+**Persistence** — lead state lives in SQLite (`lead_state.db` by default). On Render the filesystem is wiped on every redeploy, so mount a Render persistent disk and set `LEAD_STATE_DB` to a path on it (e.g. `/var/data/lead_state.db` with the disk mounted at `/var/data`). Without this, brief → YES state is lost on each deploy.
+
 ## Run
 
 **CLI** (interactive — prints the proposal JSON and its token cost):
