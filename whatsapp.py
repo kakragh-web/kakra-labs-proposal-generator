@@ -49,7 +49,7 @@ def format_proposal_for_whatsapp(data, brief: str) -> str:
 
 
 def send_whatsapp_message(to: str, text: str) -> bool:
-    logger.info(f"Sending WhatsApp to={to}, phone_id={WHATSAPP_PHONE_ID}, token_prefix={WHATSAPP_TOKEN[:10] if WHATSAPP_TOKEN else 'EMPTY'}...")
+    logger.info(f"Sending WhatsApp to={to}, phone_id={WHATSAPP_PHONE_ID}, token_present={bool(WHATSAPP_TOKEN)}")
     url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
