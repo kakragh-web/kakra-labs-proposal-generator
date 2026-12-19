@@ -54,12 +54,19 @@ def _extract_location(brief: str) -> tuple[str, str]:
 
 
 def _extract_budget(brief: str) -> int | None:
-    """Parse an R amount from the brief (R12000, R 12,000, R12,000)."""
-    m = re.search(r"R\s?(\d[\d,]*(?:\.\d{2})?)", brief or "", re.IGNORECASE)
+    """Parse an R amount from the brief (R12000, R 12,000, R12,000, R12.000)."""
+    m = re.search(r"R\s?(\d[\d.,\s]*)", brief or "", re.IGNORECASE)
     if not m:
         return None
+    raw = m.group(1).replace(" ", "").replace(",", "")
+    if "." in raw:
+        head, _, tail = raw.rpartition(".")
+        if len(tail) == 2:
+            raw = head  # cents -> whole rand
+        else:
+            raw = head + tail  # dot as thousands separator
     try:
-        return int(m.group(1).replace(",", "").split(".")[0])
+        return int(raw)
     except ValueError:
         return None
 
@@ -83,13 +90,19 @@ def mock_proposal(brief: str, location: str = "", client_name: str = "", currenc
     city, country = _extract_location(text)
     detected_location = city or country or "South Africa"
     if currency is None:
-        currency = detect_currency((location or "") + " " + text)
+        country = detect_country(text)
+        if country == "South Africa":
+            currency = "ZAR"
+        elif country == "Ghana":
+            currency = "GHS"
+        else:
+            currency = detect_currency((location or "") + " " + text)
 
     budget = _extract_budget(text)
     if budget is None or budget <= 0:
         budget = 15000
 
-    mentions_booking = any(h in text.lower() for h in _BOOKING_HINTS)
+    low = text.lower()
 
     included = [
         "Custom responsive design",
@@ -99,17 +112,67 @@ def mock_proposal(brief: str, location: str = "", client_name: str = "", currenc
         "Basic SEO",
         "1 month post-launch support",
     ]
-    if mentions_booking:
-        included.append("Online booking / menu setup")
 
-    base_items = [
-        ("Website development", "Custom pages and responsive build"),
-        ("Mobile responsive design", "Mobile-optimized layout and testing"),
-        ("WhatsApp integration", "Click-to-chat and WhatsApp ordering where requested"),
-        ("Basic SEO", "On-page SEO and metadata"),
-    ]
-    if mentions_booking:
-        base_items.append(("Online booking / menu", "Booking form and menu setup"))
+    base_items = [("Website development", "Custom pages and responsive build")]
+
+    is_ecommerce = any(k in low for k in (
+        "ecommerce", "e-commerce", "online store", "catalogue", "catalog",
+        "cart", "checkout", "sell online", "products", "marketplace",
+    ))
+    is_church = any(k in low for k in (
+        "church", "donation", "tithe", "sermon", "ministry", "congregation",
+    ))
+    is_school = any(k in low for k in (
+        "school", "course", "learn", "education", "class", "enrolment",
+        "enrollment", "student", "tuition",
+    ))
+    is_health = any(k in low for k in (
+        "dentist", "dental", "clinic", "health", "patient", "doctor", "medical",
+    ))
+    is_restaurant = any(k in low for k in (
+        "restaurant", "food", "menu", "cafe", "catering", "takeaway",
+    ))
+
+    if is_ecommerce:
+        base_items.extend([
+            ("Product catalogue", "Online product catalogue with categories"),
+            ("Shopping cart & checkout", "Add to cart and secure checkout"),
+            ("Delivery tracking", "Order and delivery tracking"),
+        ])
+        included.extend(["Product catalogue", "Shopping cart & checkout", "Delivery tracking"])
+    elif is_church:
+        base_items.extend([
+            ("Online giving", "Secure donations and tithes"),
+            ("Events calendar", "Church events and sermon archive"),
+        ])
+        included.extend(["Online giving", "Events calendar"])
+    elif is_school:
+        base_items.extend([
+            ("Course catalogue", "Course and programme listing"),
+            ("Enrolment", "Student enrolment and payments"),
+        ])
+        included.extend(["Course catalogue", "Enrolment"])
+    elif is_health:
+        base_items.extend([
+            ("Patient booking", "Appointment scheduling"),
+            ("Services", "Service and pricing information"),
+        ])
+        included.extend(["Patient booking", "Services"])
+    else:
+        base_items.extend([
+            ("Mobile responsive design", "Mobile-optimized layout and testing"),
+            ("WhatsApp integration", "Click-to-chat and WhatsApp enquiries"),
+            ("Basic SEO", "On-page SEO and metadata"),
+        ])
+
+    # "Menu" only for restaurant/food/menu briefs — never for school/church/etc.
+    if is_restaurant:
+        base_items.append(("Menu", "Online menu and food items"))
+        included.append("Menu")
+    elif any(k in low for k in ("booking", "appointment", "reserve", "reservation", "table")):
+        base_items.append(("Online booking", "Appointment and booking scheduling"))
+        included.append("Online booking")
+
     n = len(base_items)
     base_amt = budget // n
     remainder = budget % n

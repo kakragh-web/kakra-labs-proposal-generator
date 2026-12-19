@@ -11,7 +11,7 @@ from config import (
     OPENAI_INPUT_PRICE_PER_MILLION,
     OPENAI_OUTPUT_PRICE_PER_MILLION,
 )
-from llm_client import call_llm, LLM_MOCK, mock_proposal
+from llm_client import call_llm, LLM_MOCK, mock_proposal, detect_country
 from prompt import SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from utils import detect_currency, validate_json
 from models import ProposalResponse
@@ -167,6 +167,13 @@ def build_proposal(brief: str, location: str = "", client_name: str = "") -> Pro
     _TOKEN_USAGE["prompt"] = 0
     _TOKEN_USAGE["response"] = 0
     currency = detect_currency(location + " " + brief)
+    # Lock currency to the detected country so ZA briefs (Pretoria/Soweto/Cape Town)
+    # always render ZAR, never USD, unless the brief explicitly indicates otherwise.
+    country = detect_country(location + " " + brief)
+    if country == "South Africa":
+        currency = "ZAR"
+    elif country == "Ghana":
+        currency = "GHS"
     if LLM_MOCK:
         logger.info("LLM success provider=mock (LLM_MOCK=1, built from brief, no API call)")
         data = mock_proposal(brief, location, client_name, currency=currency)
