@@ -17,8 +17,25 @@ def _norm_price_range(text: str | None) -> str:
 
 
 def _format_price(amount: int, currency: str) -> str:
-    symbol = CURRENCY_SYMBOLS.get(currency.upper(), currency)
-    return f"{symbol}{amount:,.0f}"
+    return f"{CURRENCY_SYMBOLS.get(currency.upper(), currency)}{amount:,.0f}"
+
+
+def _wrap_text(pdf, text, max_width, font_size):
+    pdf.set_font("Helvetica", "", font_size)
+    words = text.split()
+    lines = []
+    current = ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if pdf.get_string_width(candidate) <= max_width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [""]
 
 
 class ProposalPDF(FPDF):
@@ -45,7 +62,6 @@ def build_proposal_pdf(proposal: ProposalResponse) -> bytes:
     pdf.add_page()
 
     currency = proposal.currency.upper()
-    symbol = CURRENCY_SYMBOLS.get(currency, currency)
 
     # Summary
     pdf.set_font("Helvetica", "B", 13)
@@ -64,31 +80,60 @@ def build_proposal_pdf(proposal: ProposalResponse) -> bytes:
     pdf.ln(4)
 
     # Line Items
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 8, "Investment Breakdown", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.set_fill_color(240, 240, 240)
+    pdf.cell(45, 7, "Item", border=1, fill=True)
+    pdf.cell(85, 7, "Description", border=1, fill=True)
+    pdf.cell(25, 7, "Min", border=1, fill=True, align="C")
+    pdf.cell(25, 7, "Max", border=1, fill=True, align="C")
+    pdf.ln()
 
+    pdf.set_font("Helvetica", "", 8)
     if proposal.line_items:
-        pdf.set_font("Helvetica", "B", 10)
-        pdf.set_fill_color(240, 240, 240)
-        pdf.cell(70, 7, "Item", border=1, fill=True)
-        pdf.cell(60, 7, "Description", border=1, fill=True)
-        pdf.cell(30, 7, "Min", border=1, fill=True, align="C")
-        pdf.cell(30, 7, "Max", border=1, fill=True, align="C")
-        pdf.ln()
+        line_h = 4
+        col_item = 45
+        col_desc = 85
+        col_min = 25
+        col_max = 25
+        total_w = col_item + col_desc + col_min + col_max
 
-        pdf.set_font("Helvetica", "", 10)
         for item in proposal.line_items:
-            pdf.cell(70, 7, item.name, border=1)
-            pdf.cell(60, 7, item.description, border=1)
-            pdf.cell(30, 7, _format_price(item.price_min, currency), border=1, align="C")
-            pdf.cell(30, 7, _format_price(item.price_max, currency), border=1, align="C")
-            pdf.ln()
+            desc_lines = _wrap_text(pdf, item.description, col_desc - 6, 8)
+            name_lines = _wrap_text(pdf, item.name, col_item - 6, 8)
+            n_lines = max(len(desc_lines), len(name_lines), 1)
+            row_h = n_lines * line_h
+
+            x0 = pdf.get_x()
+            y0 = pdf.get_y()
+
+            pdf.cell(total_w, row_h, "", border=1)
+
+            pdf.set_y(y0 + 1)
+            pdf.set_x(x0 + 2)
+            for i, line in enumerate(name_lines):
+                pdf.set_y(y0 + 1 + i * line_h)
+                pdf.set_x(x0 + 2)
+                pdf.cell(col_item - 4, line_h, line, border=0)
+
+            pdf.set_y(y0 + 1)
+            pdf.set_x(x0 + col_item + 2)
+            for i, line in enumerate(desc_lines):
+                pdf.set_y(y0 + 1 + i * line_h)
+                pdf.set_x(x0 + col_item + 2)
+                pdf.cell(col_desc - 8, line_h, line, border=0)
+
+            price_y = y0 + (row_h - line_h) / 2
+            pdf.set_xy(x0 + col_item + col_desc, price_y)
+            pdf.cell(col_min, line_h, _format_price(item.price_min, currency), border=0, align="C")
+            pdf.cell(col_max, line_h, _format_price(item.price_max, currency), border=0, align="C")
+
+            pdf.set_y(y0 + row_h)
     else:
-        pdf.set_font("Helvetica", "", 10)
-        pdf.cell(70, 7, proposal.project_type, border=1)
-        pdf.cell(60, 7, proposal.summary, border=1)
-        pdf.cell(30, 7, _format_price(proposal.price_min, currency), border=1, align="C")
-        pdf.cell(30, 7, _format_price(proposal.price_max, currency), border=1, align="C")
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(45, 7, proposal.project_type, border=1)
+        pdf.cell(85, 7, proposal.summary, border=1)
+        pdf.cell(25, 7, _format_price(proposal.price_min, currency), border=1, align="C")
+        pdf.cell(25, 7, _format_price(proposal.price_max, currency), border=1, align="C")
         pdf.ln()
 
     pdf.ln(3)
@@ -96,7 +141,7 @@ def build_proposal_pdf(proposal: ProposalResponse) -> bytes:
     # Total
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(130, 8, "Total Investment:", align="R")
-    pdf.cell(60, 8, _norm_price_range(proposal.estimated_price_range), new_x="LMARGIN", new_y="NEXT", align="R")
+    pdf.cell(50, 8, _norm_price_range(proposal.estimated_price_range), new_x="LMARGIN", new_y="NEXT", align="R")
     pdf.ln(2)
 
     payment_terms = "50% upfront to start, 50% on launch"
