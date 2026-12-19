@@ -1,7 +1,7 @@
 import json
 import logging
 import httpx
-from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
+from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, validate_whatsapp_token
 from proposal import build_proposal, ProposalError
 from models import ProposalResponse
 from pdf import build_proposal_pdf
@@ -49,6 +49,10 @@ def format_proposal_for_whatsapp(data, brief: str) -> str:
 
 
 def send_whatsapp_message(to: str, text: str) -> bool:
+    ok, err = validate_whatsapp_token()
+    if not ok:
+        logger.error(f"[send] {err}")
+        return False
     logger.info(f"Sending WhatsApp to={to}, phone_id={WHATSAPP_PHONE_ID}, token_present={bool(WHATSAPP_TOKEN)}")
     url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/messages"
     headers = {
@@ -72,6 +76,10 @@ def send_whatsapp_message(to: str, text: str) -> bool:
 
 def send_whatsapp_document(to: str, pdf_bytes: bytes) -> bool:
     """Upload PDF via Meta media API, then send as document message."""
+    ok, err = validate_whatsapp_token()
+    if not ok:
+        logger.error(f"[yes] {err}")
+        return False
     logger.info(f"Uploading PDF media for to={_mask_phone(to)}, phone_id={WHATSAPP_PHONE_ID}")
     upload_url = f"https://graph.facebook.com/v19.0/{WHATSAPP_PHONE_ID}/media"
     headers = {
