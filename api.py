@@ -5,7 +5,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from models import ProposalRequest, ProposalResponse
 from proposal import build_proposal, ProposalError, get_cost_summary
-from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp, LAST_PROPOSALS
+from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp
+from lead_state import count_leads
 from config import LLM_PROVIDER
 
 logging.basicConfig(level=logging.INFO)
@@ -86,7 +87,7 @@ async def health_check():
     return {
         "status": "ok",
         "provider": LLM_PROVIDER,
-        "cache_size": len(LAST_PROPOSALS),
+        "leads": count_leads(),
     }
 
 

@@ -42,6 +42,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def count_leads() -> int:
+    conn = _connect()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
+    finally:
+        conn.close()
+
+
 def get_lead(phone: str) -> dict | None:
     """Return lead row for phone, or None if never seen."""
     conn = _connect()

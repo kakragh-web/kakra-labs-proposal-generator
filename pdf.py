@@ -1,3 +1,5 @@
+import re
+
 from fpdf import FPDF
 from models import ProposalResponse
 
@@ -9,9 +11,14 @@ CURRENCY_SYMBOLS = {
 }
 
 
+def _norm_price_range(text: str | None) -> str:
+    # Convert period thousands separators (R15.000) to commas (R15,000) for display.
+    return re.sub(r"(?<=\d)\.(?=\d{3}\b)", ",", text or "")
+
+
 def _format_price(amount: int, currency: str) -> str:
     symbol = CURRENCY_SYMBOLS.get(currency.upper(), currency)
-    return f"{symbol} {amount:,.0f}"
+    return f"{symbol}{amount:,.0f}"
 
 
 class ProposalPDF(FPDF):
@@ -72,14 +79,14 @@ def build_proposal_pdf(proposal: ProposalResponse) -> bytes:
         pdf.set_font("Helvetica", "", 10)
         for item in proposal.line_items:
             pdf.cell(70, 7, item.name, border=1)
-            pdf.cell(60, 7, item.description[:30], border=1)
+            pdf.cell(60, 7, item.description, border=1)
             pdf.cell(30, 7, _format_price(item.price_min, currency), border=1, align="C")
             pdf.cell(30, 7, _format_price(item.price_max, currency), border=1, align="C")
             pdf.ln()
     else:
         pdf.set_font("Helvetica", "", 10)
         pdf.cell(70, 7, proposal.project_type, border=1)
-        pdf.cell(60, 7, proposal.summary[:30], border=1)
+        pdf.cell(60, 7, proposal.summary, border=1)
         pdf.cell(30, 7, _format_price(proposal.price_min, currency), border=1, align="C")
         pdf.cell(30, 7, _format_price(proposal.price_max, currency), border=1, align="C")
         pdf.ln()
@@ -89,7 +96,7 @@ def build_proposal_pdf(proposal: ProposalResponse) -> bytes:
     # Total
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(130, 8, "Total Investment:", align="R")
-    pdf.cell(60, 8, proposal.estimated_price_range, new_x="LMARGIN", new_y="NEXT", align="R")
+    pdf.cell(60, 8, _norm_price_range(proposal.estimated_price_range), new_x="LMARGIN", new_y="NEXT", align="R")
     pdf.ln(2)
 
     payment_terms = "50% upfront to start, 50% on launch"

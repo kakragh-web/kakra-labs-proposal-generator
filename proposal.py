@@ -1,18 +1,17 @@
 import csv
+import logging
 import os
-import json
 from datetime import datetime
 from config import (
     LLM_PROVIDER,
     TEMPERATURE_PROPOSAL,
-    TEMPERATURE_MESSAGE,
     USD_TO_ZAR,
     GEMINI_INPUT_PRICE_PER_MILLION,
     GEMINI_OUTPUT_PRICE_PER_MILLION,
     OPENAI_INPUT_PRICE_PER_MILLION,
     OPENAI_OUTPUT_PRICE_PER_MILLION,
 )
-from llm_client import call_llm
+from llm_client import call_llm, LLM_MOCK, mock_proposal
 from prompt import SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from utils import detect_currency, validate_json
 from models import ProposalResponse
@@ -20,6 +19,9 @@ from models import ProposalResponse
 
 class ProposalError(Exception):
     """Raised when proposal generation fails cleanly — API turns this into an HTTP error."""
+
+
+logger = logging.getLogger(__name__)
 
 
 # --- Token counting (estimate: len(text)//4, no tokenizer) ---
@@ -150,69 +152,70 @@ def _price_in_range(currency: str, project_type: str, price_min: int, price_max:
     return lo <= price_min and price_max <= hi
 
 
-def _friendly_message(structured: dict) -> str:
-    try:
-        user_prompt = (
-            "Here is a structured proposal JSON:\n"
-            + json.dumps(structured, indent=2, ensure_ascii=False)
-            + "\n\nRewrite only the proposal_message field to be warm, friendly and WhatsApp-ready. "
-            "Return valid JSON with the SAME structure but an improved proposal_message."
-        )
-        raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_MESSAGE)
-        data = validate_json(raw)
-        return data.get("proposal_message", "")
-    except Exception:
-        return ""
+def _fallback_message(data: dict) -> str:
+    """Build a WhatsApp message from structured data without a second LLM call."""
+    price = data.get("estimated_price_range") or "a custom quote"
+    timeline = data.get("timeline_weeks") or "a few weeks"
+    return (
+        f"Hi! Thanks for reaching out to Kakra Labs. Based on your brief, we can help "
+        f"with {data.get('project_type', 'a website')} for {price} in about {timeline} "
+        f"(50% upfront, 50% on launch). Want me to send the full proposal in 24h?"
+    )
 
 
 def build_proposal(brief: str, location: str = "", client_name: str = "") -> ProposalResponse:
     _TOKEN_USAGE["prompt"] = 0
     _TOKEN_USAGE["response"] = 0
     currency = detect_currency(location + " " + brief)
-    user_prompt = USER_PROMPT_TEMPLATE.format(
-        brief=brief, client_name=client_name, location=location
-    )
-    rag_context = (
-        "PRICING GUIDE (use ONLY these prices, do NOT invent prices):\n"
-        f"{PRICING_GUIDE_TEXT}\n\n"
-        "If the brief asks for something NOT in the guide, set estimated_price_range to "
-        "'Custom quote - contact us' and price_min/max to 0, do NOT guess a price.\n\n"
-    )
-    user_prompt = rag_context + user_prompt
+    if LLM_MOCK:
+        logger.info("LLM success provider=mock (LLM_MOCK=1, built from brief, no API call)")
+        data = mock_proposal(brief, location, client_name, currency=currency)
+        data["currency"] = currency
+        data["proposal_message"] = data.get("proposal_message") or _fallback_message(data)
+    else:
+        user_prompt = USER_PROMPT_TEMPLATE.format(
+            brief=brief, client_name=client_name, location=location
+        )
+        rag_context = (
+            "PRICING GUIDE (use ONLY these prices, do NOT invent prices):\n"
+            f"{PRICING_GUIDE_TEXT}\n\n"
+            "If the brief asks for something NOT in the guide, set estimated_price_range to "
+            "'Custom quote - contact us' and price_min/max to 0, do NOT guess a price.\n\n"
+        )
+        user_prompt = rag_context + user_prompt
 
-    raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
-    try:
-        data = validate_json(raw)
-    except Exception as e:
-        raise ProposalError(f"Invalid JSON from LLM: {e}")
-
-    data["currency"] = currency
-    data["detected_location"] = (
-        "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
-    )
-
-    project_type = data.get("project_type", "")
-    price_min = data.get("price_min", 0)
-    price_max = data.get("price_max", 0)
-
-    is_custom_quote = (
-        data.get("estimated_price_range") == "Custom quote - contact us"
-        or (price_min == 0 and price_max == 0)
-    )
-
-    if not is_custom_quote and not _price_in_range(currency, project_type, price_min, price_max):
         raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
         try:
             data = validate_json(raw)
-            data["currency"] = currency
-            data["detected_location"] = (
-                "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
-            )
         except Exception as e:
-            raise ProposalError(f"Invalid JSON from LLM on price retry: {e}")
+            raise ProposalError(f"Invalid JSON from LLM: {e}")
 
-    friendly = _friendly_message(data)
-    data["proposal_message"] = friendly
+        data["currency"] = currency
+        data["detected_location"] = (
+            "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
+        )
+
+        project_type = data.get("project_type", "")
+        price_min = data.get("price_min", 0)
+        price_max = data.get("price_max", 0)
+
+        is_custom_quote = (
+            data.get("estimated_price_range") == "Custom quote - contact us"
+            or (price_min == 0 and price_max == 0)
+        )
+
+        if not is_custom_quote and not _price_in_range(currency, project_type, price_min, price_max):
+            raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
+            try:
+                data = validate_json(raw)
+                data["currency"] = currency
+                data["detected_location"] = (
+                    "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
+                )
+            except Exception as e:
+                raise ProposalError(f"Invalid JSON from LLM on price retry: {e}")
+
+        data["proposal_message"] = data.get("proposal_message") or _fallback_message(data)
 
     prompt_tokens = _TOKEN_USAGE["prompt"]
     response_tokens = _TOKEN_USAGE["response"]

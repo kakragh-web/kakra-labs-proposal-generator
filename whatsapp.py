@@ -1,5 +1,4 @@
 import json
-import os
 import logging
 import httpx
 from config import VERIFY_TOKEN, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID
@@ -11,38 +10,6 @@ from lead_state import get_lead, set_stage, upsert_lead
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-CACHE_FILE = "proposals_cache.json"
-
-# In-memory cache: phone -> ProposalResponse (file-backed for restart survival)
-LAST_PROPOSALS = {}
-
-
-def _load_proposals_cache() -> None:
-    if not os.path.exists(CACHE_FILE):
-        return
-    try:
-        with open(CACHE_FILE, encoding="utf-8") as f:
-            raw = json.load(f)
-        LAST_PROPOSALS.clear()
-        for phone, data in raw.items():
-            LAST_PROPOSALS[phone] = ProposalResponse(**data)
-        logger.info(f"Loaded {len(LAST_PROPOSALS)} proposals from cache file")
-    except Exception as e:
-        logger.warning(f"Could not load proposals cache, starting empty: {e}")
-        LAST_PROPOSALS.clear()
-
-
-def _save_proposals_cache() -> None:
-    try:
-        data = {phone: p.model_dump(mode="json") for phone, p in LAST_PROPOSALS.items()}
-        with open(CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-    except Exception as e:
-        logger.warning(f"Could not save proposals cache: {e}")
-
-
-_load_proposals_cache()
 
 
 def verify_webhook(mode: str, token: str, challenge: str) -> tuple[int, str]:
@@ -226,8 +193,6 @@ def _handle_new_brief(phone: str, brief: str) -> str:
     try:
         set_stage(phone, "brief_complete")
         data = build_proposal(brief=result["brief"], location=result["brief"])
-        LAST_PROPOSALS[phone] = data
-        _save_proposals_cache()
         upsert_lead(
             phone,
             brief=result["brief"],
@@ -235,7 +200,7 @@ def _handle_new_brief(phone: str, brief: str) -> str:
             stage="proposal_sent",
             quote_amount=data.estimated_price_range,
         )
-        log_state(phone, "proposal_sent", prior_stage)
+        log_state(phone, "proposal_sent", "brief_complete")
         clear_conversation(phone)
         return format_proposal_for_whatsapp(data, result["brief"])
     except ProposalError:
