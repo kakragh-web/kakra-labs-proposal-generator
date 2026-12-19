@@ -11,6 +11,12 @@ Turn a client brief into a structured, priced proposal — in the client's curre
 3. Client replies `YES`
 4. Bot sends a professional PDF proposal as a WhatsApp document
 
+## Day 7 Demo
+
+Loom: https://www.loom.com/share/f7b7b89a2a714ad0b23e4b7d4e428608
+
+What it shows: brief → proposal → YES → PDF, ZAR, R12,000. Church in Pretoria, budget R12,000, website with service times, sermon videos, events calendar, online giving, and WhatsApp prayer requests. PDF opens in WhatsApp with ZAR / R12,000 / line items / no column overlap.
+
 ## Install
 
 ```bash
