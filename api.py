@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from models import ProposalRequest, ProposalResponse
 from proposal import build_proposal, ProposalError, get_cost_summary
 from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp
-from lead_state import count_leads
+from lead_state import count_leads, get_backend_info
 from config import LLM_PROVIDER
 
 logging.basicConfig(level=logging.INFO)
@@ -83,11 +83,16 @@ async def webhook_receive(request: Request):
 
 
 @app.get("/health")
-async def health_check():
+async def health_live():
+    # count_leads() exercises the active backend and refreshes _ACTIVE_BACKEND.
+    leads = count_leads()
+    backend, host = get_backend_info()
     return {
         "status": "ok",
         "provider": LLM_PROVIDER,
-        "leads": count_leads(),
+        "backend": backend,
+        "db_url_host": host,
+        "leads_count": leads,
     }
 
 

@@ -2,6 +2,7 @@ import logging
 import os
 import sqlite3
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 import psycopg2
 
@@ -13,6 +14,47 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 STAGES = ("new", "brief_complete", "proposal_sent", "accepted", "pdf_sent")
 PROPOSAL_SENT = "proposal_sent"
 
+_ACTIVE_BACKEND = "sqlite"
+_ACTIVE_HOST = None
+
+
+def _mask_host(url: str) -> str:
+    try:
+        return urlparse(url).hostname or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _mark_backend(backend: str, host: str | None = None) -> None:
+    global _ACTIVE_BACKEND, _ACTIVE_HOST
+    _ACTIVE_BACKEND = backend
+    _ACTIVE_HOST = host
+
+
+def get_backend_info() -> tuple[str, str | None]:
+    return _ACTIVE_BACKEND, _ACTIVE_HOST
+
+
+def _determine_backend() -> bool:
+    """Decide the active backend at startup and log it loudly.
+
+    Returns True if Postgres, False if falling back to SQLite.
+    """
+    if DATABASE_URL:
+        try:
+            conn = psycopg2.connect(DATABASE_URL)
+            conn.cursor().execute("SELECT 1")
+            conn.commit()
+            conn.close()
+            _mark_backend("postgres", _mask_host(DATABASE_URL))
+            logger.info(f"Using Postgres (host={_ACTIVE_HOST})")
+            return True
+        except Exception as e:
+            logger.warning(f"FALLBACK TO SQLITE - Postgres failed: {e}")
+    _mark_backend("sqlite")
+    logger.info(f"Using SQLite ({DB_PATH})")
+    return False
+
 
 def _connect():
     if DATABASE_URL:
@@ -20,15 +62,17 @@ def _connect():
             conn = psycopg2.connect(DATABASE_URL)
             conn.cursor().execute("SELECT 1")
             conn.commit()
+            _mark_backend("postgres", _mask_host(DATABASE_URL))
             return conn
         except Exception as e:
-            logger.warning(f"Postgres connect failed ({e}); falling back to SQLite {DB_PATH}")
+            logger.warning(f"FALLBACK TO SQLITE - Postgres failed: {e}")
     parent = os.path.dirname(os.path.abspath(DB_PATH))
     if parent and not os.path.exists(parent):
         os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    _mark_backend("sqlite")
     return conn
 
 
@@ -150,6 +194,9 @@ def _mask_phone(phone: str) -> str:
         return "*" * len(phone)
     return "*" * (len(phone) - 4) + phone[-4:]
 
+
+# Decide backend and log loudly at startup before creating the table.
+_determine_backend()
 
 # Create table on import so state survives across app restarts.
 try:
