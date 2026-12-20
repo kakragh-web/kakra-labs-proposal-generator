@@ -1,4 +1,3 @@
-import json
 import logging
 import os
 import sqlite3
@@ -7,12 +6,20 @@ from datetime import datetime, timezone
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.getenv("LEAD_STATE_DB", "lead_state.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 STAGES = ("new", "brief_complete", "proposal_sent", "accepted", "pdf_sent")
 PROPOSAL_SENT = "proposal_sent"
 
+_PG = bool(DATABASE_URL)
+_PARAM = "%s" if _PG else "?"
 
-def _connect() -> sqlite3.Connection:
+
+def _connect():
+    if _PG:
+        import psycopg2
+
+        return psycopg2.connect(DATABASE_URL)
     parent = os.path.dirname(os.path.abspath(DB_PATH))
     if parent and not os.path.exists(parent):
         os.makedirs(parent, exist_ok=True)
@@ -22,24 +29,47 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+def _adapt(sql: str) -> str:
+    """Convert SQLite ? placeholders to Postgres %s placeholders."""
+    return sql.replace("?", "%s") if _PG else sql
+
+
+def _exec(conn, sql: str, params=()):
+    cur = conn.cursor()
+    cur.execute(_adapt(sql), params)
+    return cur
+
+
+def _row_dict(cur, row):
+    if row is None:
+        return None
+    if hasattr(row, "keys"):
+        return dict(row)
+    cols = [d[0] for d in cur.description]
+    return dict(zip(cols, row))
+
+
 def init_db() -> None:
     """Create the leads table if missing. Safe to call on every import."""
     conn = _connect()
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS leads (
-            phone TEXT PRIMARY KEY,
-            brief TEXT,
-            proposal_text TEXT,
-            stage TEXT NOT NULL DEFAULT 'new',
-            quote_amount TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+    try:
+        _exec(
+            conn,
+            """
+            CREATE TABLE IF NOT EXISTS leads (
+                phone TEXT PRIMARY KEY,
+                brief TEXT,
+                proposal_text TEXT,
+                stage TEXT NOT NULL DEFAULT 'new',
+                quote_amount TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
         )
-        """
-    )
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _now() -> str:
@@ -49,7 +79,7 @@ def _now() -> str:
 def count_leads() -> int:
     conn = _connect()
     try:
-        return conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
+        return _exec(conn, "SELECT COUNT(*) FROM leads").fetchone()[0]
     finally:
         conn.close()
 
@@ -58,12 +88,11 @@ def get_lead(phone: str) -> dict | None:
     """Return lead row for phone, or None if never seen."""
     conn = _connect()
     try:
-        row = conn.execute("SELECT * FROM leads WHERE phone=?", (phone,)).fetchone()
+        cur = _exec(conn, "SELECT * FROM leads WHERE phone=?", (phone,))
+        row = cur.fetchone()
+        return _row_dict(cur, row)
     finally:
         conn.close()
-    if row is None:
-        return None
-    return dict(row)
 
 
 def upsert_lead(phone: str, **fields) -> dict:
@@ -73,25 +102,28 @@ def upsert_lead(phone: str, **fields) -> dict:
     fields["updated_at"] = now
     conn = _connect()
     try:
-        existing = conn.execute("SELECT 1 FROM leads WHERE phone=?", (phone,)).fetchone()
+        existing = _exec(conn, "SELECT 1 FROM leads WHERE phone=?", (phone,)).fetchone()
         if existing:
             set_clause = ", ".join(f"{k}=?" for k in fields)
-            conn.execute(
+            _exec(
+                conn,
                 f"UPDATE leads SET {set_clause} WHERE phone=?",
                 [*fields.values(), phone],
             )
         else:
             cols = ", ".join(["phone"] + list(fields.keys()))
             placeholders = ", ".join(["?"] * (1 + len(fields)))
-            conn.execute(
+            _exec(
+                conn,
                 f"INSERT INTO leads ({cols}) VALUES ({placeholders})",
                 [phone, *fields.values()],
             )
         conn.commit()
-        row = conn.execute("SELECT * FROM leads WHERE phone=?", (phone,)).fetchone()
+        cur = _exec(conn, "SELECT * FROM leads WHERE phone=?", (phone,))
+        row = cur.fetchone()
+        return _row_dict(cur, row)
     finally:
         conn.close()
-    return dict(row)
 
 
 def set_stage(phone: str, stage: str) -> dict:
@@ -114,5 +146,8 @@ def _mask_phone(phone: str) -> str:
     return "*" * (len(phone) - 4) + phone[-4:]
 
 
-# Create table on import so state survives across app restarts (file-backed SQLite).
-init_db()
+# Create table on import so state survives across app restarts.
+try:
+    init_db()
+except Exception as e:
+    logger.warning(f"init_db failed: {e}; lead-state operations will fail at runtime")
