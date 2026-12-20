@@ -3,6 +3,8 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
+import psycopg2
+
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.getenv("LEAD_STATE_DB", "lead_state.db")
@@ -11,15 +13,16 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 STAGES = ("new", "brief_complete", "proposal_sent", "accepted", "pdf_sent")
 PROPOSAL_SENT = "proposal_sent"
 
-_PG = bool(DATABASE_URL)
-_PARAM = "%s" if _PG else "?"
-
 
 def _connect():
-    if _PG:
-        import psycopg2
-
-        return psycopg2.connect(DATABASE_URL)
+    if DATABASE_URL:
+        try:
+            conn = psycopg2.connect(DATABASE_URL)
+            conn.cursor().execute("SELECT 1")
+            conn.commit()
+            return conn
+        except Exception as e:
+            logger.warning(f"Postgres connect failed ({e}); falling back to SQLite {DB_PATH}")
     parent = os.path.dirname(os.path.abspath(DB_PATH))
     if parent and not os.path.exists(parent):
         os.makedirs(parent, exist_ok=True)
@@ -29,14 +32,16 @@ def _connect():
     return conn
 
 
-def _adapt(sql: str) -> str:
+def _adapt(conn, sql: str) -> str:
     """Convert SQLite ? placeholders to Postgres %s placeholders."""
-    return sql.replace("?", "%s") if _PG else sql
+    if isinstance(conn, psycopg2.extensions.connection):
+        return sql.replace("?", "%s")
+    return sql
 
 
 def _exec(conn, sql: str, params=()):
     cur = conn.cursor()
-    cur.execute(_adapt(sql), params)
+    cur.execute(_adapt(conn, sql), params)
     return cur
 
 
