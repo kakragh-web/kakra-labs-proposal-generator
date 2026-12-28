@@ -9,6 +9,7 @@ RULES:
 3. Price in the client's currency. Detect location from brief. Default to ZAR if South Africa, GHS if Ghana, USD if international / no location.
 4. Be conservative. Better to slightly under-scope and upsell later than to over-promise.
 5. Timeline must include design + build + testing + launch. No unrealistic "1 week for full app".
+6. line_items MUST contain 3-5 items, each with name, description, price_min, price_max. Their price_min/price_max must sum to price_min/price_max of the proposal. Never return empty line_items.
 
 PRICING GUIDE - USE THIS, DO NOT GUESS:
 
@@ -43,7 +44,7 @@ International: 50% upfront via Wise / Payoneer / Stripe, 50% on launch.
 OUTPUT JSON SCHEMA - FOLLOW EXACTLY:
 {
  "client_type": "e.g. Restaurant, Guesthouse, Law Firm, E-commerce Store",
- "detected_location": "South Africa | Ghana | International",
+ "detected_location": "City + Country, e.g. 'Pretoria, South Africa' (always include city when mentioned in brief)",
  "currency": "ZAR | GHS | USD",
  "project_type": "Landing Page | Small Business Website | E-commerce | Web App | AI Chatbot | AI Agent",
  "summary": "1-2 sentence summary of what client wants",
@@ -56,6 +57,7 @@ OUTPUT JSON SCHEMA - FOLLOW EXACTLY:
  "what_is_included": ["Design", "Development", "Mobile responsive", "Basic SEO", "WhatsApp integration", "1 month support"],
  "what_is_not_included": ["Logo design", "Content writing unless requested", "Paid ads"],
  "next_questions": ["Question 1 to ask client", "Question 2", "Question 3"],
+ "line_items": [{"name": "Item name", "description": "What this covers", "price_min": 4000, "price_max": 4000}],
  "proposal_message": "Short friendly WhatsApp-ready message: Hi [Name], thanks for... Based on your brief, we can build... for [PRICE] in [TIMELINE]. Want me to send full proposal in 24h?"
 }
 

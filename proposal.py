@@ -196,9 +196,10 @@ def _generate_real(user_prompt: str, currency: str) -> dict:
     raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
     data = validate_json(raw)
     data["currency"] = currency
-    data["detected_location"] = (
-        "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
-    )
+    if not data.get("detected_location"):
+        data["detected_location"] = (
+            "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
+        )
 
     project_type = data.get("project_type", "")
     price_min = data.get("price_min", 0)
@@ -211,9 +212,10 @@ def _generate_real(user_prompt: str, currency: str) -> dict:
         raw = _llm(SYSTEM_PROMPT, user_prompt, temperature=TEMPERATURE_PROPOSAL)
         data = validate_json(raw)
         data["currency"] = currency
-        data["detected_location"] = (
-            "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
-        )
+        if not data.get("detected_location"):
+            data["detected_location"] = (
+                "South Africa" if currency == "ZAR" else "Ghana" if currency == "GHS" else "International"
+            )
     return data
 
 
@@ -247,6 +249,11 @@ def build_proposal(brief: str, location: str = "", client_name: str = "") -> Pro
 
         try:
             data = _generate_real(user_prompt, currency)
+            items = data.get("line_items") or []
+            if len(items) < 3:
+                raise ValueError(f"Real LLM returned {len(items)} line_items (need >=3)")
+            if location and location.lower() not in str(data.get("detected_location","")).lower():
+                data["detected_location"] = f"{location}, {data.get('detected_location','')}".strip(", ")
         except Exception as e:
             logger.warning(f"Real LLM failed, falling back to mock: {e}")
             data = mock_proposal(brief, location, client_name, currency=currency)
