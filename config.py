@@ -3,8 +3,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "onefast").lower()
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+# OneFast (replaces OpenAI + Gemini direct providers)
+ONEFAST_API_KEY = os.getenv("ONEFAST_API_KEY", "")
+ONEFAST_MODEL = os.getenv("ONEFAST_MODEL", "gemini-2.5-flash")
+ONEFAST_BASE_URL = os.getenv("ONEFAST_BASE_URL", "https://api.onefast.ai/v1")
+
+# Legacy (kept for backwards compat, unused by new code)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")

@@ -7,7 +7,7 @@ from models import ProposalRequest, ProposalResponse
 from proposal import build_proposal, ProposalError, get_cost_summary
 from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp
 from lead_state import count_leads, get_backend_info
-from config import LLM_PROVIDER
+from config import LLM_PROVIDER, ONEFAST_API_KEY
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -89,7 +89,7 @@ async def health_live():
     backend, host = get_backend_info()
     return {
         "status": "ok",
-        "provider": LLM_PROVIDER,
+        "provider": "onefast" if ONEFAST_API_KEY else LLM_PROVIDER,
         "backend": backend,
         "db_url_host": host,
         "leads_count": leads,
