@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from models import ProposalRequest, ProposalResponse
 from proposal import build_proposal, ProposalError, get_cost_summary
 from whatsapp import verify_webhook, parse_incoming_message, send_whatsapp_message, handle_incoming_whatsapp
-from lead_state import count_leads, get_backend_info
+from lead_state import count_leads, get_backend_info, is_wamid_processed, mark_wamid_processed
 from config import LLM_PROVIDER, ONEFAST_API_KEY
 
 logging.basicConfig(level=logging.INFO)
@@ -64,22 +64,30 @@ async def webhook_receive(request: Request):
     logger.info("POST /webhook HIT - starting handler")
     try:
         payload = await request.json()
-        logger.info(f"Webhook payload: {payload}")
     except Exception as e:
         logger.error(f"Failed to parse JSON: {e}")
-        return {"status": "error", "message": "Invalid JSON"}
-    phone, brief = parse_incoming_message(payload)
-    logger.info(f"Parsed phone={phone}, brief={brief}")
-    if not phone or not brief:
-        logger.info("No message to process (status update or empty)")
         return {"status": "acknowledged"}
-    reply = handle_incoming_whatsapp(phone, brief)
-    logger.info(f"Proposal reply: {reply}")
-    if reply == "PDF sent":
-        return {"status": "pdf_sent"}
-    sent = send_whatsapp_message(phone, reply)
-    logger.info(f"WhatsApp send result: {sent}")
-    return {"status": "replied"}
+    try:
+        phone, brief, wamid = parse_incoming_message(payload)
+        logger.info(f"Parsed phone={phone}, brief={brief}, wamid={wamid}")
+        if not phone or not brief:
+            logger.info("No message to process (status update or empty)")
+            return {"status": "acknowledged"}
+        if wamid and is_wamid_processed(wamid):
+            logger.info(f"Dedupe hit wamid={wamid}")
+            return {"status": "deduplicated"}
+        reply = handle_incoming_whatsapp(phone, brief)
+        if wamid:
+            mark_wamid_processed(wamid)
+        logger.info(f"Proposal reply: {reply}")
+        if reply == "PDF sent":
+            return {"status": "pdf_sent"}
+        sent = send_whatsapp_message(phone, reply)
+        logger.info(f"WhatsApp send result: {sent}")
+        return {"status": "replied"}
+    except Exception as e:
+        logger.error(f"Webhook handler error: {e}")
+        return {"status": "acknowledged"}
 
 
 @app.get("/health")

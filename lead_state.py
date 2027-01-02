@@ -99,7 +99,7 @@ def _row_dict(cur, row):
 
 
 def init_db() -> None:
-    """Create the leads table if missing. Safe to call on every import."""
+    """Create the leads and processed_wamids tables if missing. Safe to call on every import."""
     conn = _connect()
     try:
         _exec(
@@ -113,6 +113,15 @@ def init_db() -> None:
                 quote_amount TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            )
+            """,
+        )
+        _exec(
+            conn,
+            """
+            CREATE TABLE IF NOT EXISTS processed_wamids (
+                wamid TEXT PRIMARY KEY,
+                processed_at TEXT NOT NULL
             )
             """,
         )
@@ -185,6 +194,30 @@ def set_stage(phone: str, stage: str) -> dict:
     if lead:
         return upsert_lead(phone, stage=stage)
     return upsert_lead(phone, brief=None, proposal_text=None, stage=stage, quote_amount=None)
+
+
+def is_wamid_processed(wamid: str) -> bool:
+    """Return True if this WhatsApp message ID was already processed."""
+    conn = _connect()
+    try:
+        cur = _exec(conn, "SELECT 1 FROM processed_wamids WHERE wamid=?", (wamid,))
+        return cur.fetchone() is not None
+    finally:
+        conn.close()
+
+
+def mark_wamid_processed(wamid: str) -> None:
+    """Record a WhatsApp message ID as processed (idempotent)."""
+    conn = _connect()
+    try:
+        _exec(
+            conn,
+            "INSERT INTO processed_wamids (wamid, processed_at) VALUES (?, ?) ON CONFLICT (wamid) DO NOTHING",
+            (wamid, _now()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _mask_phone(phone: str) -> str:

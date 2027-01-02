@@ -18,20 +18,21 @@ def verify_webhook(mode: str, token: str, challenge: str) -> tuple[int, str]:
     return 403, "Invalid verify token"
 
 
-def parse_incoming_message(payload: dict) -> tuple[str | None, str | None]:
+def parse_incoming_message(payload: dict) -> tuple[str | None, str | None, str | None]:
     try:
         entry = payload["entry"][0]
         changes = entry["changes"][0]
         value = changes["value"]
         messages = value.get("messages", [])
         if not messages:
-            return None, None
+            return None, None, None
         msg = messages[0]
         phone = msg.get("from")
         text = msg.get("text", {}).get("body", "")
-        return phone, text
+        wamid = msg.get("id")
+        return phone, text, wamid
     except (KeyError, IndexError, TypeError):
-        return None, None
+        return None, None, None
 
 
 def format_proposal_for_whatsapp(data, brief: str) -> str:
